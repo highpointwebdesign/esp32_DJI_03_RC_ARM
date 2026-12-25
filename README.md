@@ -1,3 +1,5 @@
+**THIS IS WRITTEN FOR THE ARDUINO BOARD AND NEEDS TO BE UPDATED FOR THE ESP32 - COMING SOON**
+
 # Arduino DJI 03 RC ARM V2
 
 This project allows an Arduino XIAO Seeeduino to arm a DJI 03 Air Unit automatically once powered up, and as long as the Goggles are powered up. The intent of which is to allow the full power of the DJI 03 Air Unit to activate without having to use a flight controller.
