@@ -1,29 +1,62 @@
-**THIS IS WRITTEN FOR THE ARDUINO BOARD AND NEEDS TO BE UPDATED FOR THE ESP32 - COMING SOON**
+# ESP32 DJI O3 RC ARM
 
-# Arduino DJI 03 RC ARM V2
+This project allows an ESP32 to arm a DJI O3 Air Unit automatically after startup and while the goggles are powered. It emulates the minimum MSP flight-controller information needed by the Air Unit, so no flight controller or RC receiver is required.
 
-This project allows an Arduino XIAO Seeeduino to arm a DJI 03 Air Unit automatically once powered up, and as long as the Goggles are powered up. The intent of which is to allow the full power of the DJI 03 Air Unit to activate without having to use a flight controller.
+The project no longer uses an RC channel to arm. It waits for MSP activity from the Air Unit, remains disarmed for 3 seconds, and then sends the armed status.
 
-Note that this project no longer uses an RC channel to arm, although that feature may come at a later time.
+## Requirements
 
-**Instructions:**
-1. Complete the wiring per below.
-2. Download this entire repository (click on green Code button and  then Download Zip).
-3. Extract all files into a folder called "arduino_DJI_03_RC_ARM" exactly that name, no "-main" or anything else.
-4. Open the arduino_DJI_03_RC_ARM.ino file in Arduino IDE.
-5. Install the Seeeduino Board and choose/downgrade to board version 1.7.9. They changed something with SerialUSB that breaks the code after that, I will fix in a future release.
-6. [Upload the arduino_DJI_03_RC_ARM.ino sketch to the Arduino](https://support.arduino.cc/hc/en-us/articles/4733418441116-Upload-a-sketch-in-Arduino-IDE).
-7. Power on your goggles.
-8. Power on the aircraft.
-9. Two seconds after the Air Unit has powered up, it will arm. 
+- ESP32 development board
+- DJI O3 Air Unit
+- DJI Goggles
+- USB or 5 V supply for the ESP32
+- A 3.3 V compatible UART connection
 
-**Caution:**
-Please make sure that no more than 5v regulated is being supplied to the Arduino XIAO Seeeduino.  The below wiring diagram assumes the receiver is powered from a 5v BEC/UBEC.  If the receiver is powered by a different or unregulated voltage then you will need to provide a 5v UBEC between the main battery and the Arduino and remove the connection to the receiver.
+## ESP32 pin defaults
 
-**Voltage reading (optional):**  
-Add a voltage divider between supply and ground, highest resistance value towards positive (R1), middle going to A0.  
-Choose resistors in the tens of kiloohms range, with a ratio appropriate for the intended supply voltage.  
-e.g. R1=33k, R2=5.1k, ratio of 6.471, measurement range 21.3V (3.3V Arduino reference * 6.471)  
-Set VOLT_DIVIDER to 1024/measurement range e.g. 1024/21.3 = 48, then adjust as necessary if not precise enough.  
+- MSP receive: GPIO16
+- MSP transmit: GPIO17
+- Optional battery voltage: GPIO34
+- Status LED: GPIO2
 
-![Arduino DJI 03 RC ARM Wiring](https://i.imgur.com/88jpdS7.png)
+GPIO16 and GPIO17 are the default UART pins. Cross the ESP32 and Air Unit UART connections: ESP32 TX -> Air Unit RX and ESP32 RX <- Air Unit TX. Verify that both devices share a common ground.
+
+The status LED flashes while disarmed, including while waiting for Air Unit activity, and stays HIGH when armed.
+
+The pin definitions can be changed near the top of `esp32_DJI_03_RC_ARM.ino`:
+
+```cpp
+#define MSP_RX_PIN 16
+#define MSP_TX_PIN 17
+#define ANALOG_IN 34
+#define STATUS_LED_PIN 2
+```
+
+Use GPIO34 or another ADC1 input for battery voltage. Do not connect voltages above 3.3 V directly to an ESP32 input.
+
+## Arduino IDE setup
+
+1. Install the current ESP32 board package by Espressif Systems in Arduino IDE.
+2. Download this repository and open `esp32_DJI_03_RC_ARM.ino`.
+3. Select the matching ESP32 development board.
+4. If needed, change `MSP_RX_PIN`, `MSP_TX_PIN`, `ANALOG_IN`, and `STATUS_LED_PIN` for the board and wiring.
+5. Upload the sketch.
+6. Power on the goggles.
+7. Power on the Air Unit.
+8. The sketch detects MSP activity, waits 3 seconds, and sends the arm state.
+
+## Optional battery voltage
+
+Connect a voltage divider between the regulated supply and ground, with the divider midpoint connected to GPIO34.
+
+The sketch uses a 12-bit ESP32 ADC reading. `VOLT_DIVIDER` is initially set to 192, which scales the old 10-bit setting of 48 by four.
+
+```cpp
+#define VOLT_DIVIDER 192
+```
+
+Adjust `VOLT_DIVIDER` by comparing the displayed voltage with a multimeter. ESP32 ADC readings vary by board and attenuation, so verify the reading with the final divider and supply. Ensure the divider keeps the GPIO input at or below 3.3 V for the highest expected battery voltage.
+
+## Debugging
+
+Uncomment `#define DEBUG` in the sketch. Debug output is written to the ESP32 serial port at 115200 baud.

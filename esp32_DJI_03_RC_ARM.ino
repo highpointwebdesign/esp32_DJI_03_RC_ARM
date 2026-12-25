@@ -1,16 +1,15 @@
 /************************************************************************************
   @file       arduino_DJI_03_RC_ARM.ino
-  @brief      Send DJI Arm using XIAO Seeeduino over MSP to keep power level at full.
+  @brief      Send DJI Arm using an ESP32 over MSP to keep power level at full.
   @author     Richard Amiss
   
   Release Note:  
-  Complete rework for XIAO Seeeduino and MSP libraries. RC input is no longer used in 
-  this version.  The AU will simply arm a few seconds after being turned on, as long 
-  as the goggles are on.
+  ESP32-compatible version. RC input is no longer used. The AU will simply arm a few
+  seconds after being turned on, as long as the goggles are on.
   
   Code:        Richard Amiss
-  Version:     1.1.0
-  Date:        06/24/23
+  Version:     2.0.0
+  Date:        12/24/26
 
   Credits:
   This software is based on and uses software published by 2022 David Payne:
@@ -29,14 +28,29 @@ CONSEQUENTIAL DAMAGES, FOR ANY REASON WHATSOEVER.
 #include "MSP_OSD.h"
 #include "OSD_positions_config.h"
 
-#define ANALOG_IN                A0    // Voltage Read pin (notice this is now Pin 0, instead of Pin 1)
-#define VOLT_DIVIDER             48    // Set to 1024/full scale voltage
-//#define DEBUG                          //uncomment to see diagnostics from USB serial
+#ifndef MSP_RX_PIN
+  #define MSP_RX_PIN             16
+#endif
+
+#ifndef MSP_TX_PIN
+  #define MSP_TX_PIN             17
+#endif
+
+#ifndef ANALOG_IN
+  #define ANALOG_IN              34
+#endif
+
+#ifndef STATUS_LED_PIN
+  #define STATUS_LED_PIN         2
+#endif
+
+#define VOLT_DIVIDER             192   // 12-bit ADC scale; calibrate for the voltage divider
+//#define DEBUG                          // Uncomment to see diagnostics from serial
 
 #define FC_FIRMWARE_NAME          "Betaflight"
 #define FC_FIRMWARE_IDENTIFIER    "BTFL"
 
-HardwareSerial &mspSerial = Serial1;
+HardwareSerial mspSerial(1);
 MSP msp;
 
 // Arm Logic
@@ -47,7 +61,9 @@ float averageVoltage = 0;
 int sampleVoltageCount = 0;
 int lastCount = 0;
 
-boolean lightOn = true;
+bool statusLedOn = false;
+uint32_t previousStatusLedMillis = 0;
+const uint32_t unarmedLedInterval = 500;
 
 uint8_t *messageID;
 void *payload;
@@ -78,16 +94,16 @@ msp_analog_t analog = { 0 };
 
 void setup() {
   #ifdef DEBUG
-    SerialUSB.begin(115200);
-    //while (!SerialUSB);
+    Serial.begin(115200);
   #endif
-  Serial1.begin(115200);
-  while (!Serial1);
+  mspSerial.begin(115200, SERIAL_8N1, MSP_RX_PIN, MSP_TX_PIN);
 
-  analogReadResolution(12); // SAMD21 12 bit resolution 0 - 4096 range on Analog pin
+  analogReadResolution(12);
+  analogSetPinAttenuation(ANALOG_IN, ADC_11db);
 
   msp.begin(mspSerial);
-  pinMode(LED_BUILTIN, OUTPUT);
+  pinMode(STATUS_LED_PIN, OUTPUT);
+  digitalWrite(STATUS_LED_PIN, LOW);
 
   delay(1000);
 
@@ -107,17 +123,16 @@ void setup() {
 }
 
 void loop() { 
-   
-
   if (!activityDetected) {
     #ifdef DEBUG
       Serial.println("Waiting for AU...");
     #endif
-    digitalWrite(LED_BUILTIN, LOW);
 
-    // Wait for Air Unit to send data
-    while(!msp.activityDetected()) {    
-    };
+    if (!msp.activityDetected()) {
+      update_status_led(millis());
+      return;
+    }
+
     activityDetected = true;
     activityDetectedMillis_MSP = millis();    
     #ifdef DEBUG
@@ -125,8 +140,6 @@ void loop() {
     #endif
   }
 
-  digitalWrite(LED_BUILTIN, HIGH);
-  
   uint32_t currentMillis_MSP = millis();
 
   if ((uint32_t)(currentMillis_MSP - previousMillis_MSP) >= next_interval_MSP) {
@@ -134,12 +147,6 @@ void loop() {
 
     if (general_counter % 300 == 0) {  // update the altitude and voltage values every 300ms
       getVoltageSample();
-      if (lightOn) {
-        digitalWrite(LED_BUILTIN, LOW);
-      } else {
-        digitalWrite(LED_BUILTIN, HIGH);
-      }
-      lightOn = !lightOn;
     }
 
     if (currentMillis_MSP < (activityDetectedMillis_MSP + unarmedMillis)) {
@@ -154,6 +161,8 @@ void loop() {
     send_msp_to_airunit();
     general_counter += next_interval_MSP;
   }
+  update_status_led(millis());
+
   if (custom_mode != previousFlightMode) {
     previousFlightMode = custom_mode;
     display_flight_mode();
@@ -269,6 +278,17 @@ void set_flight_mode_flags(bool arm) {
     }
 }
 
+void update_status_led(uint32_t currentMillis) {
+  if (flightModeFlags & 0x00000001) {
+    statusLedOn = true;
+    digitalWrite(STATUS_LED_PIN, HIGH);
+  } else if ((uint32_t)(currentMillis - previousStatusLedMillis) >= unarmedLedInterval) {
+    previousStatusLedMillis = currentMillis;
+    statusLedOn = !statusLedOn;
+    digitalWrite(STATUS_LED_PIN, statusLedOn ? HIGH : LOW);
+  }
+}
+
 void display_flight_mode() {
   show_text(&craftname);
 }
@@ -326,20 +346,20 @@ void set_battery_cells_number() {
 
 
 void getVoltageSample() {
-  vbat = analogRead(ANALOG_IN)*10/VOLT_DIVIDER;
+  vbat = (uint32_t)analogRead(ANALOG_IN) * 10 / VOLT_DIVIDER;
 }
 
 //*** USED ONLY FOR DEBUG ***
 void debugPrint() {
-  SerialUSB.println("**********************************");
-  SerialUSB.print("Flight Mode: ");
-  SerialUSB.println(flightModeFlags);
-  SerialUSB.print("Voltage: ");
-  SerialUSB.println(((double)vbat / 10), 1);
-  SerialUSB.print("Sample Count / transmit: ");
-  SerialUSB.println(lastCount);
-  SerialUSB.print("Battery Cell Count: ");
-  SerialUSB.println(batteryCellCount);
+  Serial.println("**********************************");
+  Serial.print("Flight Mode: ");
+  Serial.println(flightModeFlags);
+  Serial.print("Voltage: ");
+  Serial.println(((double)vbat / 10), 1);
+  Serial.print("Sample Count / transmit: ");
+  Serial.println(lastCount);
+  Serial.print("Battery Cell Count: ");
+  Serial.println(batteryCellCount);
 }
 
 

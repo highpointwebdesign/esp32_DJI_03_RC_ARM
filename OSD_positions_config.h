@@ -2,7 +2,6 @@
 //in betaflight configurator set OSD elements to your desired positions and in CLI type "set osd" to retreieve the numbers.
 //234 -> not visible. Horizontally 2048-2074(spacing 1), vertically 2048-2528(spacing 32). 26 characters X 15 lines
 
-#define SAMD21  
 //#define DEBUG    // uncomment this line to debug in Serial Monitor 
 
 #include <stdint.h>
