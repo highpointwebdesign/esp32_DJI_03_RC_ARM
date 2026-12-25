@@ -44,11 +44,19 @@ CONSEQUENTIAL DAMAGES, FOR ANY REASON WHATSOEVER.
   #define STATUS_LED_PIN         2
 #endif
 
-#define VOLT_DIVIDER             192   // 12-bit ADC scale; calibrate for the voltage divider
-//#define DEBUG                          // Uncomment to see diagnostics from serial
+#ifndef VOLTAGE_SENSE_ENABLED
+  #define VOLTAGE_SENSE_ENABLED  0
+#endif
 
-#define FC_FIRMWARE_NAME          "Betaflight"
-#define FC_FIRMWARE_IDENTIFIER    "BTFL"
+#ifndef BATTERY_DIVIDER_TOP_OHMS
+  #define BATTERY_DIVIDER_TOP_OHMS 39000UL
+#endif
+
+#ifndef BATTERY_DIVIDER_BOTTOM_OHMS
+  #define BATTERY_DIVIDER_BOTTOM_OHMS 5100UL
+#endif
+
+//#define DEBUG                          // Uncomment to see diagnostics from serial
 
 HardwareSerial mspSerial(1);
 MSP msp;
@@ -56,41 +64,27 @@ MSP msp;
 // Arm Logic
 uint32_t unarmedMillis = 3000;   // number of milliseconds to wait before arming, after AU is initialized. Recommend at least 3000 (3 seconds).
 
-//Voltage and Battery Reading
-float averageVoltage = 0;
-int sampleVoltageCount = 0;
-int lastCount = 0;
-
 bool statusLedOn = false;
 uint32_t previousStatusLedMillis = 0;
 const uint32_t unarmedLedInterval = 500;
 
-uint8_t *messageID;
-void *payload;
-uint8_t maxSize;
-uint8_t *recvSize;
-
 //Other
-char fcVariant[5] = "BTFL";
+const char fcVariant[] = "BTFL";
 char craftname[15] = "Craft";
 uint32_t previousMillis_MSP = 0;
 uint32_t activityDetectedMillis_MSP = 0;
 bool activityDetected = false;
 const uint32_t next_interval_MSP = 100;
 uint32_t general_counter = next_interval_MSP;
-uint32_t custom_mode = 0;  //flight mode
 uint8_t vbat = 0;
 uint32_t flightModeFlags = 0x00000002;
-uint8_t batteryCellCount = 3;
-uint32_t previousFlightMode = custom_mode;
+uint8_t batteryCellCount = 0;
 
 msp_battery_state_t battery_state = { 0 };
 msp_name_t name = { 0 };
 msp_fc_version_t fc_version = { 0 };
 msp_fc_variant_t fc_variant = { 0 };
-//msp_status_BF_t status_BF = {0};
 msp_status_DJI_t status_DJI = { 0 };
-msp_analog_t analog = { 0 };
 
 void setup() {
   #ifdef DEBUG
@@ -98,8 +92,10 @@ void setup() {
   #endif
   mspSerial.begin(115200, SERIAL_8N1, MSP_RX_PIN, MSP_TX_PIN);
 
-  analogReadResolution(12);
-  analogSetPinAttenuation(ANALOG_IN, ADC_11db);
+  #if VOLTAGE_SENSE_ENABLED
+    analogReadResolution(12);
+    analogSetPinAttenuation(ANALOG_IN, ADC_11db);
+  #endif
 
   msp.begin(mspSerial);
   pinMode(STATUS_LED_PIN, OUTPUT);
@@ -140,42 +136,35 @@ void loop() {
     #endif
   }
 
+  discard_incoming_msp();
+
   uint32_t currentMillis_MSP = millis();
 
   if ((uint32_t)(currentMillis_MSP - previousMillis_MSP) >= next_interval_MSP) {
     previousMillis_MSP = currentMillis_MSP;
 
-    if (general_counter % 300 == 0) {  // update the altitude and voltage values every 300ms
-      getVoltageSample();
-    }
+    #if VOLTAGE_SENSE_ENABLED
+      if (general_counter % 300 == 0) {
+        getVoltageSample();
+      }
+    #endif
 
-    if (currentMillis_MSP < (activityDetectedMillis_MSP + unarmedMillis)) {
+    if ((uint32_t)(currentMillis_MSP - activityDetectedMillis_MSP) < unarmedMillis) {
       set_flight_mode_flags(false);
     } else {
       set_flight_mode_flags(true);
     }
 
-#ifdef DEBUG
-    //debugPrint();
-#endif
     send_msp_to_airunit();
     general_counter += next_interval_MSP;
   }
   update_status_led(millis());
 
-  if (custom_mode != previousFlightMode) {
-    previousFlightMode = custom_mode;
-    display_flight_mode();
-  }
-
-  if (batteryCellCount == 0 && vbat > 0) {
-    set_battery_cells_number();
-  }
-
-  //display flight mode every 10s
-  if (general_counter % 10000 == 0) {
-    display_flight_mode();
-  }
+  #if VOLTAGE_SENSE_ENABLED
+    if (batteryCellCount == 0 && vbat > 0) {
+      set_battery_cells_number();
+    }
+  #endif
 }
 
 msp_osd_config_t msp_osd_config = { 0 };
@@ -258,12 +247,6 @@ void send_osd_config() {
 }
 
 
-void invert_pos(uint16_t *pos1, uint16_t *pos2) {
-  uint16_t tmp_pos = *pos1;
-  *pos1 = *pos2;
-  *pos2 = tmp_pos;
-}
-
 void set_flight_mode_flags(bool arm) {
     if ((flightModeFlags == 0x00000002) && arm) {
       flightModeFlags = 0x00000003;    // arm
@@ -278,6 +261,13 @@ void set_flight_mode_flags(bool arm) {
     }
 }
 
+void discard_incoming_msp() {
+  // This emulator does not process incoming MSP requests.
+  while (mspSerial.available() > 0) {
+    mspSerial.read();
+  }
+}
+
 void update_status_led(uint32_t currentMillis) {
   if (flightModeFlags & 0x00000001) {
     statusLedOn = true;
@@ -289,14 +279,10 @@ void update_status_led(uint32_t currentMillis) {
   }
 }
 
-void display_flight_mode() {
-  show_text(&craftname);
-}
-
 void send_msp_to_airunit() {
   
   //MSP_FC_VARIANT
-  memcpy(fc_variant.flightControlIdentifier, fcVariant, sizeof(fcVariant));
+  memcpy(fc_variant.flightControlIdentifier, fcVariant, sizeof(fc_variant.flightControlIdentifier));
   msp.send(MSP_FC_VARIANT, &fc_variant, sizeof(fc_variant));
 
   //MSP_FC_VERSION
@@ -330,37 +316,23 @@ void send_msp_to_airunit() {
   send_osd_config();
 }
 
-void show_text(char (*text)[15]) {
-  memcpy(craftname, *text, sizeof(craftname));
-}
-
 void set_battery_cells_number() {
   if (vbat < 43) batteryCellCount = 1;
   else if (vbat < 85) batteryCellCount = 2;
   else if (vbat < 127) batteryCellCount = 3;
   else if (vbat < 169) batteryCellCount = 4;
   else if (vbat < 211) batteryCellCount = 5;
-  else if (vbat < 255) batteryCellCount = 6;
+  else batteryCellCount = 6;
 }
 
 
 
 void getVoltageSample() {
-  vbat = (uint32_t)analogRead(ANALOG_IN) * 10 / VOLT_DIVIDER;
+  uint32_t pinMillivolts = analogReadMilliVolts(ANALOG_IN);
+  uint32_t batteryMillivolts = pinMillivolts *
+    (BATTERY_DIVIDER_TOP_OHMS + BATTERY_DIVIDER_BOTTOM_OHMS) /
+    BATTERY_DIVIDER_BOTTOM_OHMS;
+  uint32_t batteryDecivolts = (batteryMillivolts + 50) / 100;
+  vbat = batteryDecivolts > 255 ? 255 : (uint8_t)batteryDecivolts;
 }
-
-//*** USED ONLY FOR DEBUG ***
-void debugPrint() {
-  Serial.println("**********************************");
-  Serial.print("Flight Mode: ");
-  Serial.println(flightModeFlags);
-  Serial.print("Voltage: ");
-  Serial.println(((double)vbat / 10), 1);
-  Serial.print("Sample Count / transmit: ");
-  Serial.println(lastCount);
-  Serial.print("Battery Cell Count: ");
-  Serial.println(batteryCellCount);
-}
-
-
 

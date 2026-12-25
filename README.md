@@ -4,6 +4,8 @@ This project allows an ESP32 to arm a DJI O3 Air Unit automatically after startu
 
 The project no longer uses an RC channel to arm. It waits for MSP activity from the Air Unit, remains disarmed for 3 seconds, and then sends the armed status.
 
+This is a one-way MSP emulator: incoming bytes are used to detect Air Unit activity and then discarded; incoming commands are not processed.
+
 ## Requirements
 
 - ESP32 development board
@@ -34,29 +36,29 @@ The pin definitions can be changed near the top of `esp32_DJI_03_RC_ARM.ino`:
 
 Use GPIO34 or another ADC1 input for battery voltage. Do not connect voltages above 3.3 V directly to an ESP32 input.
 
-## Arduino IDE setup
+## PlatformIO setup
 
-1. Install the current ESP32 board package by Espressif Systems in Arduino IDE.
-2. Download this repository and open `esp32_DJI_03_RC_ARM.ino`.
-3. Select the matching ESP32 development board.
-4. If needed, change `MSP_RX_PIN`, `MSP_TX_PIN`, `ANALOG_IN`, and `STATUS_LED_PIN` for the board and wiring.
-5. Upload the sketch.
-6. Power on the goggles.
-7. Power on the Air Unit.
-8. The sketch detects MSP activity, waits 3 seconds, and sends the arm state.
+1. Install the PlatformIO IDE extension in Visual Studio Code.
+2. Open this repository folder as a PlatformIO project.
+3. The included `platformio.ini` targets the standard ESP32 DevKit (`esp32dev`) using the Arduino framework.
+4. Use the `esp32dev` environment and PlatformIO's Build command to compile, then Upload to flash the board.
+5. Power on the goggles, then the Air Unit. The sketch detects MSP activity, waits 3 seconds, and sends the arm state.
+
+The CP2102 on many ESP32 boards is only the USB-to-serial adapter. If the ESP32 module is an ESP32-S3, ESP32-C3, or another variant rather than the original ESP32, its PlatformIO board ID and possibly its pins will differ from this default.
 
 ## Optional battery voltage
 
-Connect a voltage divider between the regulated supply and ground, with the divider midpoint connected to GPIO34.
+Battery voltage sensing is disabled by default because no voltage divider is connected. Do not connect the battery directly to GPIO34.
 
-The sketch uses a 12-bit ESP32 ADC reading. `VOLT_DIVIDER` is initially set to 192, which scales the old 10-bit setting of 48 by four.
+To enable it for a battery up to 25.2 V, install these two resistors:
 
-```cpp
-#define VOLT_DIVIDER 192
-```
+- 39 kOhm from battery positive to GPIO34
+- 5.1 kOhm from GPIO34 to ground
 
-Adjust `VOLT_DIVIDER` by comparing the displayed voltage with a multimeter. ESP32 ADC readings vary by board and attenuation, so verify the reading with the final divider and supply. Ensure the divider keeps the GPIO input at or below 3.3 V for the highest expected battery voltage.
+Connect ESP32 ground to battery ground. At 25.2 V, this divider brings GPIO34 to about 2.91 V. Never connect battery positive directly to GPIO34. Then build/upload using the `esp32dev-voltage` PlatformIO environment.
+
+The voltage calculation uses ESP32-calibrated millivolt readings and the resistor values defined near the top of the sketch. If you use different resistors, update `BATTERY_DIVIDER_TOP_OHMS` and `BATTERY_DIVIDER_BOTTOM_OHMS` to match. After wiring, compare the OSD voltage with a multimeter; ESP32 ADC readings can still vary slightly by board.
 
 ## Debugging
 
-Uncomment `#define DEBUG` in the sketch. Debug output is written to the ESP32 serial port at 115200 baud.
+Uncomment `#define DEBUG` in the sketch. Debug output is written to the ESP32 serial port at 115200 baud. PlatformIO's monitor is configured to use 115200 baud.
