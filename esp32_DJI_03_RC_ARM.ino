@@ -1,5 +1,5 @@
 /************************************************************************************
-  @file       arduino_DJI_03_RC_ARM.ino
+  @file       esp32_DJI_03_RC_ARM.ino
   @brief      Send DJI Arm using an ESP32 over MSP to keep power level at full.
   @author     Richard Amiss
   
